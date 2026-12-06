@@ -22,9 +22,12 @@ function MessageParts({ text }: { text: string }) {
 export function CoachMessageList({
   messages,
   status,
+  progressNote,
 }: {
   messages: readonly CoachTranscriptMessage[];
   status: string;
+  /** Visible status while the reply is still in flight. */
+  progressNote?: string | null;
 }) {
   const visible = messagesToDisplay(messages, status);
   const thinking = isCoachReplyPending(status);
@@ -85,6 +88,9 @@ export function CoachMessageList({
               className="typing-dot h-1.5 w-1.5 rounded-full bg-accent"
               aria-hidden="true"
             />
+            <span className="ml-1.5 text-xs text-muted">
+              {progressNote?.trim() || "Coach is working"}
+            </span>
           </div>
         </div>
       )}

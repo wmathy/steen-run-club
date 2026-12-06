@@ -3,7 +3,7 @@ import { DashboardUpcoming } from "@/components/dashboard-upcoming";
 import type { DashboardPlanInput } from "@/components/dashboard-upcoming";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { formatMiles, workoutDateKey, workoutTypeLabel } from "@/lib/utils";
+import { formatMiles, formatRunPace, workoutDateKey, workoutTypeLabel } from "@/lib/utils";
 
 export default async function DashboardPage() {
   const user = await getCurrentUser();
@@ -151,7 +151,9 @@ export default async function DashboardPage() {
           </p>
         ) : (
           <ul className="space-y-2">
-            {recentRuns.map((run) => (
+            {recentRuns.map((run) => {
+              const pace = formatRunPace(run.distanceMiles, run.durationMin);
+              return (
               <li
                 key={run.id}
                 className="flex items-center justify-between gap-2 rounded-lg bg-black/20 px-3 py-2 text-sm"
@@ -161,12 +163,14 @@ export default async function DashboardPage() {
                 </span>
                 <span className="font-medium">
                   {formatMiles(run.distanceMiles)}
+                  {pace ? ` · ${pace}` : ""}
                 </span>
                 <span className="text-xs uppercase text-muted">
                   {workoutTypeLabel(run.type)}
                 </span>
               </li>
-            ))}
+              );
+            })}
           </ul>
         )}
       </section>

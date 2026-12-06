@@ -19,7 +19,7 @@ function assistant(id: string, text: string): RecoveryMessage {
 
 describe("saved chat recovery", () => {
   it("keeps polling through a slow plan-generation turn", () => {
-    assert.equal(CHAT_STREAM_RECOVERY_WINDOW_MS, 240_000);
+    assert.equal(CHAT_STREAM_RECOVERY_WINDOW_MS, 310_000);
   });
 
   it("sees an assistant saved after the athlete's latest message", () => {

@@ -15,6 +15,7 @@ export function ChatRecoveryRegion({
   checkingSavedReply,
   streamRecovered,
   creditError = false,
+  progressNote,
 }: {
   messages: readonly UIMessage[];
   status: string;
@@ -22,6 +23,7 @@ export function ChatRecoveryRegion({
   checkingSavedReply: boolean;
   streamRecovered: boolean;
   creditError?: boolean;
+  progressNote?: string | null;
 }) {
   const view = coachChatRecoveryView({
     status,
@@ -33,7 +35,11 @@ export function ChatRecoveryRegion({
 
   return (
     <>
-      <CoachMessageList messages={messages} status={view.listStatus} />
+      <CoachMessageList
+        messages={messages}
+        status={view.listStatus}
+        progressNote={progressNote}
+      />
       {view.showErrorBanner && error != null ? (
         <div
           role="alert"
