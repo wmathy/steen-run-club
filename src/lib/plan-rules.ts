@@ -159,6 +159,9 @@ const SOFT_PLAN_ISSUE_CODES = new Set<string>([
   "taper_hard_day",
   "taper_late_intensity",
   "taper_window",
+  "phase_missing",
+  "phase_order",
+  "race_in_taper",
 ]);
 
 function partitionPlanIssues(all: PlanIssue[]): {
@@ -382,7 +385,7 @@ Coaching methods to live, not lecture. Steve Magness: most running stays easy so
 Order is always base, then build, then peak, then taper, then race day. Early weeks are mostly easy aerobic volume. The build adds a little volume and one clear quality session. The peak is the highest sustainable load (or within about 10% of it), still with easy days truly easy. Do not put peak work before the base.
 
 ### Taper
-When there is a goal race, set raceDate and taperDays. taperDays should be an integer from ${MIN_TAPER_DAYS} to ${MAX_TAPER_DAYS}. If you omit it or send a value outside that range, the server uses ${DEFAULT_TAPER_DAYS} and clamps into ${MIN_TAPER_DAYS}–${MAX_TAPER_DAYS}, so do not regenerate the plan just to fix taper length. That number is the days before race day, not counting race day itself. The plan must start on or before the taper starts, and race day needs a workout with type race. Taper running should be easy and shorter — no tempo or interval in the taper window. A tune-up race belongs before the taper, not inside it. A taper that is a little high on volume, a long run that is still a bit long, or a quality day inside the taper still saves and comes back as a coaching note. Do not regenerate the plan to chase those notes. If save_or_update_plan returns success false (empty weeks, no workouts, a missing race-day workout, or a taper that starts before the plan), fix that and save once more. When it returns success true, the plan is already active — summarize it for the athlete and do not call save_or_update_plan again in this turn unless they ask for another change.
+When there is a goal race, set raceDate and taperDays. taperDays should be an integer from ${MIN_TAPER_DAYS} to ${MAX_TAPER_DAYS}. If you omit it or send a value outside that range, the server uses ${DEFAULT_TAPER_DAYS} and clamps into ${MIN_TAPER_DAYS}–${MAX_TAPER_DAYS}, so do not regenerate the plan just to fix taper length. That number is the days before race day, not counting race day itself. The plan must start on or before the taper starts, and race day needs a workout with type race. Taper running should be easy and shorter — no tempo or interval in the taper window. A tune-up race belongs before the taper, not inside it. A taper that is a little high on volume, a long run that is still a bit long, a quality day inside the taper, a missing phase, phases labeled out of order, or a tune-up race inside the taper still saves and comes back as a coaching note. Do not regenerate the plan to chase those notes. If save_or_update_plan returns success false (empty weeks, no workouts, a missing race-day workout, or a taper that starts before the plan), fix that and save once more. When it returns success true, the plan is already active — summarize it for the athlete and do not call save_or_update_plan again in this turn unless they ask for another change.
 
 ### Week shape
 - Aim for about 75–80% of running miles easy, recovery, or a steady long run. Quality (tempo or interval) is at most ${MAX_QUALITY_SESSIONS_PER_WEEK} sessions in a week.

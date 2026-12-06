@@ -14,6 +14,19 @@ export function formatDuration(min: number | null | undefined): string {
   return `${h}h ${m.toString().padStart(2, "0")}m`;
 }
 
+/** Pace from logged distance and duration, e.g. "8:42/mi". Null when either is missing. */
+export function formatRunPace(
+  distanceMiles: number,
+  durationMin: number | null | undefined,
+): string | null {
+  if (durationMin == null || !(distanceMiles > 0) || !(durationMin > 0)) return null;
+  const totalSeconds = Math.round((durationMin * 60) / distanceMiles);
+  if (!Number.isFinite(totalSeconds) || totalSeconds <= 0) return null;
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${seconds.toString().padStart(2, "0")}/mi`;
+}
+
 /** dayOfWeek in plans: 0=Monday … 6=Sunday */
 export function dayName(dayOfWeek: number): string {
   return ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][dayOfWeek] ?? "?";

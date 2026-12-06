@@ -361,7 +361,7 @@ describe("progressive load", () => {
     assert.ok(result.warnings.every((issue) => issue.code !== "mileage_ramp"));
   });
 
-  it("rejects a peak label before the base", () => {
+  it("saves a peak label before the base and notes the order", () => {
     const draft: PlanDraft = {
       title: "Backwards",
       startDate: START,
@@ -378,7 +378,9 @@ describe("progressive load", () => {
         },
       ],
     };
-    assert.ok(codes(draft).includes("phase_order"));
+    const warnings = warningsOf(draft);
+    assert.ok(warnings.some((issue) => issue.code === "phase_order"));
+    assert.equal(codes(draft).includes("phase_order"), false);
   });
 });
 

@@ -133,6 +133,42 @@ export function hasNewAssistantReply(
 }
 
 /**
+ * A coach message written in the background (Strava debrief or plan check-in)
+ * while this tab is already open. Null when the server has nothing new, or
+ * when the phone still has a user message the server has not stored.
+ */
+export function mergeBackgroundCoachReply<T extends RecoveryMessage>(
+  clientMessages: readonly RecoveryMessage[],
+  serverMessages: readonly T[],
+): T[] | null {
+  if (serverMessages.length === 0) return null;
+  const last = serverMessages[serverMessages.length - 1];
+  if (!last || last.role !== "assistant" || !messageText(last)) return null;
+  if (last.id && clientMessages.some((message) => message.id === last.id)) {
+    return null;
+  }
+  const lastText = messageText(last);
+  if (
+    clientMessages.some(
+      (message) =>
+        message.role === "assistant" && messageText(message) === lastText,
+    )
+  ) {
+    return null;
+  }
+  const pendingUser = [...clientMessages]
+    .reverse()
+    .find((message) => message.role === "user");
+  if (
+    pendingUser?.id &&
+    !serverMessages.some((message) => message.id === pendingUser.id)
+  ) {
+    return null;
+  }
+  return [...serverMessages];
+}
+
+/**
  * Saved reply to apply when the athlete comes back to a backgrounded tab.
  * Null when the server does not yet have a new coaching reply.
  */

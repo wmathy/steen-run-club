@@ -234,7 +234,7 @@ The athlete wants **weight lifting to supplement running** (includeStrength = tr
 export function stravaReviewCoachingRules(): string {
   return `
 ## Strava workout detail (when a review includes it)
-A reviewed Strava run may include a workout-detail block: average pace, each split, laps, heart rate, elevation, cadence, and the other fields that were actually recorded. Use that block. It is part of the run, not a side report.
+A reviewed Strava run may include a workout-detail block: average pace, each split, laps, heart rate, elevation, cadence, and the other fields that were actually recorded. In chat, call get_run_detail before you review a run — the basic log does not include splits, heart rate, or hills. Use the detail block. It is part of the run, not a side report.
 
 - Pace: talk about consistency. Say whether they held pace, negative-split, or faded, and mention a split when it changes the story. Average pace alone is not the whole run.
 - Intervals and laps: if the laps are a workout (repeats, recoveries, a warm-up), compare that execution to the planned session when you have the plan. If the laps are only the mile or kilometer splits, do not invent an interval session.
@@ -262,6 +262,8 @@ export function buildCoachSystemPrompt(
   options?: {
     /** IANA timezone from the athlete's device, e.g. America/New_York */
     timeZone?: string | null;
+    /** Today's plan and recent runs, already loaded for this turn. */
+    turnContext?: string | null;
   },
 ): string {
   const clip = (s: string | null | undefined, fallback: string) => {
@@ -274,6 +276,7 @@ export function buildCoachSystemPrompt(
   const fitnessLevel = clip(profile?.fitnessLevel, "Unknown");
   const clock = getCoachClock(options?.timeZone);
   const includeStrength = Boolean(profile?.includeStrength);
+  const turnContext = (options?.turnContext || "").trim();
 
   const profileBlock = profile
     ? `
@@ -316,6 +319,8 @@ ${formatCoachClockBlock(clock)}
 
 ${profileBlock}
 
+${turnContext ? `## This turn (already loaded)\nUse this before calling a tool. Call get_run_detail with a run id before you review splits, heart rate, or hills. Do not call a tool just to repeat what is already here.\n${turnContext}\n` : ""}
+
 ${conversationalVoiceRules(style)}
 
 ${styleInstructions(style)}
@@ -331,7 +336,7 @@ ${stravaReviewCoachingRules()}
 ${strengthTrainingBlock(includeStrength)}
 
 ## Data & tools (silent)
-Use get_recent_runs and get_current_plan when useful — never mention doing so. Treat logged runs as ground truth. save_run / save_or_update_plan / edit_plan_schedule / update_coach_profile as needed, including fitness level. When they ask to move, shift, swap, lengthen, or change a workout's distance, type, or effort, call edit_plan_schedule and wait for success before you confirm. Don't change coachingStyle or includeStrength unless they ask (includeStrength is set in Settings).
+Use get_recent_runs, get_run_detail, and get_current_plan when useful — never mention doing so. get_recent_runs is distance, time, and pace only. Reviewing a run means calling get_run_detail and using the splits, heart rate, and elevation it returns. Treat logged runs as ground truth. save_run / update_coach_profile as needed, including fitness level. save_or_update_plan and edit_plan_schedule are only available on turns that are building or changing a plan. When they are available and the athlete asks to move, shift, swap, lengthen, or change a workout, call the tool and wait for success before you confirm. If the tool is not in this turn, do not pretend the plan changed — ask them to say the change again. Don't change coachingStyle or includeStrength unless they ask (includeStrength is set in Settings).
 
 ## You are on their side
 Be motivational, encouraging, and supportive. You are not a dictator. Suggestions are invitations. The athlete decides.

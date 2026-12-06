@@ -35,6 +35,7 @@ import {
   parseIsoDateAtNoon,
   runTypeSchema,
 } from "@/lib/validation";
+import { formatRunPace } from "@/lib/utils";
 
 const PROFILE_MAX = 4000;
 const MAX_INACTIVE_PLANS = 10;
@@ -523,14 +524,23 @@ export function createCoachTools(
       plan: NormalizedPlan,
       replaceActive: boolean,
     ) => Promise<SavedPlanRecord>;
+    /**
+     * Omit the full-plan writer on ordinary chats. Undefined keeps it
+     * (tests and older callers).
+     */
+    includePlanRewrite?: boolean;
+    /** Omit day-level schedule edits unless this message is changing days. */
+    includeScheduleEdit?: boolean;
   },
 ) {
+  const includePlanRewrite = options?.includePlanRewrite !== false;
+  const includeScheduleEdit = options?.includeScheduleEdit !== false;
   const mode = options?.mode ?? "interactive";
   const userText = options?.userText ?? null;
   const planRepository = createPrismaPlanRepository();
   const clock = getCoachClock(options?.timeZone);
 
-  return {
+  const tools = {
     get_current_datetime: tool({
       description:
         "Return the athlete's authoritative current date and time. Call this if you are unsure what day it is before talking about today/tomorrow or logging a run.",
@@ -552,7 +562,7 @@ export function createCoachTools(
 
     get_recent_runs: tool({
       description:
-        "Fetch the athlete's recent logged runs to inform coaching advice.",
+        "Fetch the athlete's recent logged runs (distance, time, pace, type). This is not splits, heart rate, or elevation — call get_run_detail with a run id for those.",
       inputSchema: z.object({
         limit: z
           .number()
@@ -592,7 +602,75 @@ export function createCoachTools(
             notes: r.notes,
             perceivedEffort: r.perceivedEffort,
             source: r.source,
+            pace: formatRunPace(r.distanceMiles, r.durationMin),
+            stravaDetailAvailable: Boolean(r.stravaActivityId),
           })),
+        };
+      },
+    }),
+
+    get_run_detail: tool({
+      description:
+        "Load pace, splits, heart rate, elevation, and laps for one logged run. Call this whenever you review how a run went, before you talk about splits, heart rate, hills, or effort drift. Pass the run id from the turn context or get_recent_runs. Missing sensors come back as not recorded — do not invent them.",
+      inputSchema: z.object({
+        runId: z.string().min(1).max(80).describe("Run id from the log"),
+      }),
+      execute: async ({ runId }) => {
+        const run = await prisma.run.findFirst({
+          where: { id: runId, userId },
+        });
+        if (!run) {
+          return { success: false as const, message: "That run is not in the log." };
+        }
+        const pace = formatRunPace(run.distanceMiles, run.durationMin);
+        let stravaDetail: string | null = null;
+        if (run.stravaActivityId) {
+          try {
+            const { attachStravaReviews } = await import("@/lib/strava");
+            const [reviewed] = await attachStravaReviews(
+              userId,
+              [
+                {
+                  id: run.id,
+                  date: run.date,
+                  distanceMiles: run.distanceMiles,
+                  durationMin: run.durationMin,
+                  type: run.type,
+                  notes: run.notes,
+                  perceivedEffort: run.perceivedEffort,
+                  source: run.source,
+                  stravaActivityId: run.stravaActivityId,
+                },
+              ],
+              { onlyDebrief: false },
+            );
+            stravaDetail = reviewed?.stravaReview ?? null;
+          } catch (err) {
+            console.warn(
+              "[chat][tool] get_run_detail",
+              err instanceof Error ? err.message : "unavailable",
+            );
+          }
+        }
+        return {
+          success: true as const,
+          run: {
+            id: run.id,
+            date: run.date.toISOString().slice(0, 10),
+            distanceMiles: run.distanceMiles,
+            durationMin: run.durationMin,
+            pace,
+            type: run.type,
+            notes: run.notes,
+            perceivedEffort: run.perceivedEffort,
+            source: run.source,
+          },
+          stravaDetail,
+          message: stravaDetail
+            ? "Workout detail is in stravaDetail. Coach from those numbers only."
+            : run.stravaActivityId
+              ? "Strava detail was not available. Use the distance, time, and pace above, and do not invent splits or heart rate."
+              : "This run has no Strava recording. Use the distance, time, and pace above.",
         };
       },
     }),
@@ -703,7 +781,7 @@ export function createCoachTools(
 
     save_or_update_plan: tool({
       description:
-        "Create or replace the athlete's full training plan in one call. weeks is required: include every week and its workouts in this same call, with each workout description kept to 1-2 sentences (warm-up, main set, cool-down). A missing or empty weeks array is not saved. dayOfWeek is 0=Monday through 6=Sunday (Friday is 4); 7 is accepted as Sunday. Workout type may be a common alias (recovery, threshold, vo2, long_run, lift, bjj, off) and is normalized. Optional fields may be null. reason may be omitted. Race plans should set raceDate and a type race workout on that date (set date to raceDate). taperDays is clamped to 10–14 (default 12) when a race is set. A plan with at least one week and one workout is saved on the first call. Mileage ramps, long-run growth, stacked hard days, easy-mile share, phase labels, quality count, and taper volume or long-run length are coaching notes. They do not block the save. When the tool returns success true, the plan is already active — do NOT call save_or_update_plan again in this turn unless the athlete asks for another change. Briefly summarize the updated plan. Call again only when success is false (empty weeks, no workouts, a missing race-day workout, or a taper that starts before the plan). For a move, shift, swap, or a change to distance, type, title, description, pace, or effort on existing days, use edit_plan_schedule instead of rewriting the whole plan. Do not call this to add make-up miles for missed work unless the athlete clearly agreed.",
+        "Create or replace the athlete's full training plan in one call. weeks is required: include every week and its workouts in this same call, with each workout description kept to 1-2 sentences (warm-up, main set, cool-down). A missing or empty weeks array is not saved. dayOfWeek is 0=Monday through 6=Sunday (Friday is 4); 7 is accepted as Sunday. Workout type may be a common alias (recovery, threshold, vo2, long_run, lift, bjj, off) and is normalized. Optional fields may be null. reason may be omitted. Race plans should set raceDate and a type race workout on that date (set date to raceDate). taperDays is clamped to 10–14 (default 12) when a race is set. A plan with at least one week and one workout is saved on the first call. Mileage ramps, long-run growth, stacked hard days, easy-mile share, phase labels, a missing phase, phase order, a tune-up race inside the taper, quality count, and taper volume or long-run length are coaching notes. They do not block the save. When the tool returns success true, the plan is already active — do NOT call save_or_update_plan again in this turn unless the athlete asks for another change. Briefly summarize the updated plan. Call again only when success is false (empty weeks, no workouts, a missing race-day workout, or a taper that starts before the plan). For a move, shift, swap, or a change to distance, type, title, description, pace, or effort on existing days, use edit_plan_schedule instead of rewriting the whole plan. Do not call this to add make-up miles for missed work unless the athlete clearly agreed.",
       inputSchema: z.object({
         title: z.string().min(1).max(200),
         goal: looseText(1000),
@@ -1057,6 +1135,13 @@ export function createCoachTools(
       },
     }),
   };
+
+  if (includePlanRewrite && includeScheduleEdit) return tools;
+
+  const selected: Partial<typeof tools> = { ...tools };
+  if (!includePlanRewrite) delete selected.save_or_update_plan;
+  if (!includeScheduleEdit) delete selected.edit_plan_schedule;
+  return selected as typeof tools;
 }
 
 export type CoachTools = ReturnType<typeof createCoachTools>;
