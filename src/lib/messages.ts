@@ -397,68 +397,6 @@ export async function appendChatTurn(
   });
 }
 
-/**
- * Full replace of conversation (e.g. clear + rare admin). Prefer
- * appendChatTurn for normal chat turns.
- * Preserves ids when the same id is already owned by this user.
- */
-export async function saveChatMessages(
-  userId: string,
-  messages: UIMessage[],
-): Promise<void> {
-  const capped = messagesForAppend(messages.slice(-MAX_CHAT_MESSAGES));
-
-  await withUserLock(`chat:${userId}`, async () => {
-    await prisma.$transaction(async (tx) => {
-      await tx.message.deleteMany({ where: { userId } });
-      if (capped.length === 0) return;
-
-      // Preserve stream/client ids within this replace when unique
-      const used = new Set<string>();
-      const rows = capped.map((m, index) => {
-        const id =
-          m.id && !used.has(m.id) ? m.id : serverMessageId();
-        // After deleteMany, ids are free for this user; still avoid
-        // collisions if another user somehow has the same id
-        used.add(id);
-        return {
-          id,
-          userId,
-          role: normalizeRole(m.role),
-          content: extractText(m),
-          partsJson: JSON.stringify(m.parts ?? []).slice(0, 200_000),
-          createdAt: new Date(Date.now() + index),
-        };
-      });
-
-      // Filter ids that still exist for other users (edge case)
-      for (const row of rows) {
-        const clash = await tx.message.findUnique({
-          where: { id: row.id },
-          select: { userId: true },
-        });
-        if (clash && clash.userId !== userId) {
-          row.id = serverMessageId();
-        }
-      }
-
-      await tx.message.createMany({ data: rows });
-    });
-  });
-}
-
-/**
- * Append messages for a user. Verifies ownership on update; refuses to
- * overwrite another user's message id.
- */
-export async function appendMessages(
-  userId: string,
-  messages: UIMessage[],
-): Promise<void> {
-  if (!messages.length) return;
-  await appendChatTurn(userId, messages);
-}
-
 export async function clearChatMessages(userId: string): Promise<void> {
   await withUserLock(`chat:${userId}`, async () => {
     await prisma.message.deleteMany({ where: { userId } });

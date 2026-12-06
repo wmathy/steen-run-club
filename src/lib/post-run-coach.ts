@@ -61,7 +61,7 @@ export function shouldDebriefRun(run: LoggedRunSummary): boolean {
   return daysAgo(runDateKey(run.date)) <= 5;
 }
 
-function describeRun(run: LoggedRunSummary): string {
+export function describeRun(run: LoggedRunSummary): string {
   const date = runDateKey(run.date);
   const pace = paceMinPerMile(run.distanceMiles, run.durationMin);
   const parts = [
