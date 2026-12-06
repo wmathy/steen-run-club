@@ -5,13 +5,20 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { AppLogo } from "@/components/app-logo";
 
-function AuthFormInner({ mode }: { mode: "login" | "signup" }) {
+function AuthFormInner({
+  mode,
+  inviteRequired = false,
+}: {
+  mode: "login" | "signup";
+  inviteRequired?: boolean;
+}) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const resetOk = searchParams.get("reset") === "1";
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -28,7 +35,7 @@ function AuthFormInner({ mode }: { mode: "login" | "signup" }) {
           body: JSON.stringify(
             mode === "login"
               ? { email, password }
-              : { email, password, name },
+              : { email, password, name, inviteCode },
           ),
         },
       );
@@ -121,6 +128,21 @@ function AuthFormInner({ mode }: { mode: "login" | "signup" }) {
           />
         </label>
 
+        {mode === "signup" && inviteRequired && (
+          <label className="block">
+            <span className="mb-1.5 block text-xs font-medium text-muted">
+              Invite code
+            </span>
+            <input
+              value={inviteCode}
+              onChange={(e) => setInviteCode(e.target.value)}
+              required
+              className="min-h-12 w-full rounded-lg border border-card-border bg-input-bg px-3 py-3 text-base outline-none focus:ring-2 focus:ring-accent/40"
+              autoComplete="off"
+            />
+          </label>
+        )}
+
         {mode === "login" && (
           <div className="text-right">
             <Link
@@ -172,7 +194,13 @@ function AuthFormInner({ mode }: { mode: "login" | "signup" }) {
   );
 }
 
-export function AuthForm({ mode }: { mode: "login" | "signup" }) {
+export function AuthForm({
+  mode,
+  inviteRequired = false,
+}: {
+  mode: "login" | "signup";
+  inviteRequired?: boolean;
+}) {
   return (
     <Suspense
       fallback={
@@ -181,7 +209,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
         </div>
       }
     >
-      <AuthFormInner mode={mode} />
+      <AuthFormInner mode={mode} inviteRequired={inviteRequired} />
     </Suspense>
   );
 }

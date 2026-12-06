@@ -7,10 +7,11 @@ import {
 } from "@/lib/auth";
 import { getClientIp, parseJsonBody } from "@/lib/http";
 import { rateLimit } from "@/lib/rate-limit";
+import { signupGateError } from "@/lib/signup-gate";
 
 export async function POST(req: Request) {
   const ip = getClientIp(req);
-  const limited = rateLimit(`signup:${ip}`, 10, 15 * 60_000);
+  const limited = await rateLimit(`signup:${ip}`, 10, 15 * 60_000);
   if (!limited.ok) {
     return NextResponse.json(
       { error: "Too many signup attempts. Try again later." },
@@ -25,15 +26,21 @@ export async function POST(req: Request) {
     email?: string;
     password?: string;
     name?: string;
+    inviteCode?: string;
   }>(req);
   if ("error" in parsed) return parsed.error;
 
-  const { email, password, name } = parsed.data;
+  const { email, password, name, inviteCode } = parsed.data;
   if (!email || !password) {
     return NextResponse.json(
       { error: "Email and password are required" },
       { status: 400 },
     );
+  }
+
+  const gateError = signupGateError({ email, inviteCode });
+  if (gateError) {
+    return NextResponse.json({ error: gateError }, { status: 403 });
   }
 
   try {

@@ -108,8 +108,8 @@ export async function POST(req: Request) {
     }
 
     const ip = getClientIp(req);
-    const userLimited = rateLimit(`chat:${userId}`, 40, 60 * 60_000);
-    const ipLimited = rateLimit(`chat-ip:${ip}`, 80, 60 * 60_000);
+    const userLimited = await rateLimit(`chat:${userId}`, 40, 60 * 60_000);
+    const ipLimited = await rateLimit(`chat-ip:${ip}`, 80, 60 * 60_000);
     if (!userLimited.ok || !ipLimited.ok) {
       return Response.json(
         { error: "Rate limit exceeded. Please wait before chatting again." },

@@ -8,6 +8,7 @@ import {
 } from "@/lib/post-run-coach";
 import { fetchStravaActivityReview } from "@/lib/strava-review";
 import { mapStravaRunType } from "@/lib/strava-sports";
+import { shouldApplyStravaDelete } from "@/lib/strava-webhook";
 
 export { mapStravaRunType } from "@/lib/strava-sports";
 
@@ -111,48 +112,44 @@ export async function storeStravaTokens(
   });
 }
 
-async function refreshAccessToken(
-  userId: string,
-  refreshTokenPlain: string,
-): Promise<string> {
-  const res = await fetch(STRAVA_TOKEN, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      client_id: Number(process.env.STRAVA_CLIENT_ID),
-      client_secret: process.env.STRAVA_CLIENT_SECRET,
-      grant_type: "refresh_token",
-      refresh_token: refreshTokenPlain,
-    }),
-  });
-  if (!res.ok) {
-    const text = await res.text();
-    console.error("Strava token refresh failed:", text.slice(0, 300));
-    throw new Error("Strava session expired — reconnect in Settings");
-  }
-  const tokens = (await res.json()) as TokenResponse;
-  await prisma.stravaConnection.update({
-    where: { userId },
-    data: {
-      accessToken: encryptSecret(tokens.access_token),
-      refreshToken: encryptSecret(tokens.refresh_token),
-      expiryDate: new Date(tokens.expires_at * 1000),
-    },
-  });
-  return tokens.access_token;
-}
-
 export async function getValidStravaAccessToken(userId: string): Promise<string> {
-  const conn = await prisma.stravaConnection.findUnique({ where: { userId } });
-  if (!conn) throw new Error("Strava is not connected");
+  // Row lock so two Vercel instances cannot rotate the same refresh token.
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT 1 FROM "StravaConnection" WHERE "userId" = ${userId} FOR UPDATE`;
+    const conn = await tx.stravaConnection.findUnique({ where: { userId } });
+    if (!conn) throw new Error("Strava is not connected");
 
-  const accessToken = decryptSecret(conn.accessToken);
-  const refreshToken = decryptSecret(conn.refreshToken);
-  // Refresh if expiring within 5 minutes
-  if (conn.expiryDate.getTime() <= Date.now() + 5 * 60_000) {
-    return refreshAccessToken(userId, refreshToken);
-  }
-  return accessToken;
+    const accessToken = decryptSecret(conn.accessToken);
+    const refreshToken = decryptSecret(conn.refreshToken);
+    if (conn.expiryDate.getTime() > Date.now() + 5 * 60_000) {
+      return accessToken;
+    }
+
+    const res = await fetch(STRAVA_TOKEN, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        client_id: Number(process.env.STRAVA_CLIENT_ID),
+        client_secret: process.env.STRAVA_CLIENT_SECRET,
+        grant_type: "refresh_token",
+        refresh_token: refreshToken,
+      }),
+    });
+    if (!res.ok) {
+      console.error("Strava token refresh failed:", res.status);
+      throw new Error("Strava session expired — reconnect in Settings");
+    }
+    const tokens = (await res.json()) as TokenResponse;
+    await tx.stravaConnection.update({
+      where: { userId },
+      data: {
+        accessToken: encryptSecret(tokens.access_token),
+        refreshToken: encryptSecret(tokens.refresh_token),
+        expiryDate: new Date(tokens.expires_at * 1000),
+      },
+    });
+    return tokens.access_token;
+  }, { maxWait: 10_000, timeout: 20_000 });
 }
 
 export async function disconnectStrava(userId: string): Promise<void> {
@@ -171,6 +168,13 @@ export async function disconnectStrava(userId: string): Promise<void> {
   }
 
   await prisma.stravaConnection.delete({ where: { userId } });
+}
+
+/** Strava told us the athlete revoked access. Drop the stored tokens. */
+export async function disconnectStravaAthlete(athleteId: number): Promise<void> {
+  await prisma.stravaConnection.deleteMany({
+    where: { athleteId: BigInt(athleteId) },
+  });
 }
 
 // ─── Activity import ────────────────────────────────────────────────────────
@@ -382,10 +386,18 @@ export async function syncStravaRunsForUser(
   userId: string,
   options?: {
     fullDays?: number;
-    /** When true, import runs but skip automatic coach debrief (e.g. plan check-in will debrief). */
+    /**
+     * Kept for callers that debrief themselves (plan check-in).
+     * Sync never waits on the coach; the HTTP route schedules that with after().
+     */
     skipCoachDebrief?: boolean;
   },
-): Promise<{ created: number; updated: number; skipped: number }> {
+): Promise<{
+  created: number;
+  updated: number;
+  skipped: number;
+  createdRuns: LoggedRunSummary[];
+}> {
   return withUserLock(`strava:${userId}`, async () => {
     const accessToken = await getValidStravaAccessToken(userId);
     const conn = await prisma.stravaConnection.findUnique({ where: { userId } });
@@ -401,9 +413,6 @@ export async function syncStravaRunsForUser(
     }
 
     const activities = await listRecentActivities(accessToken, afterUnix, 50);
-    const fallbackById = new Map<string, unknown>(
-      activities.map((activity) => [String(activity.id), activity]),
-    );
     let created = 0;
     let updated = 0;
     let skipped = 0;
@@ -425,18 +434,20 @@ export async function syncStravaRunsForUser(
 
     if (createdRuns.length > 0) {
       await notifyCoachOfStravaRuns(userId, createdRuns);
-      // One coach debrief for all newly created, recent runs (avoids chat flood).
-      // Detail (laps, splits, streams, zones) is loaded here, not stored.
-      if (!options?.skipCoachDebrief) {
-        const withDetail = await attachStravaReviews(userId, createdRuns, {
-          fallbackById,
-        });
-        await schedulePostRunCoachFeedback(userId, withDetail);
-      }
     }
 
-    return { created, updated, skipped };
+    return { created, updated, skipped, createdRuns };
   });
+}
+
+/** Coach write-up for runs just imported. Call from after() so the HTTP response is not blocked. */
+export async function debriefImportedRuns(
+  userId: string,
+  runs: LoggedRunSummary[],
+): Promise<void> {
+  if (!runs.length) return;
+  const withDetail = await attachStravaReviews(userId, runs);
+  await schedulePostRunCoachFeedback(userId, withDetail);
 }
 
 /** Webhook: import a single activity for the athlete that owns this Strava id */
@@ -455,12 +466,25 @@ export async function importStravaActivityById(
 
   await withUserLock(`strava:${conn.userId}`, async () => {
     if (aspectType === "delete") {
-      await prisma.run.deleteMany({
-        where: {
-          userId: conn.userId,
-          stravaActivityId: String(activityId),
-        },
-      });
+      let seen: "missing" | "present" | "unknown" = "unknown";
+      try {
+        const accessToken = await getValidStravaAccessToken(conn.userId);
+        const activity = await fetchActivity(accessToken, activityId);
+        seen = activity ? "present" : "missing";
+      } catch (err) {
+        console.warn(
+          "Strava delete check failed:",
+          err instanceof Error ? err.message : "unknown",
+        );
+      }
+      if (shouldApplyStravaDelete(seen)) {
+        await prisma.run.deleteMany({
+          where: {
+            userId: conn.userId,
+            stravaActivityId: String(activityId),
+          },
+        });
+      }
       return;
     }
 

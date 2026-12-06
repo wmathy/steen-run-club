@@ -1,11 +1,7 @@
 /**
- * Simple in-memory sliding-window rate limiter for MVP.
- * Resets on process restart; use Redis in multi-instance production.
+ * Durable sliding-window rate limiter.
+ * Counts live in Postgres so a new Vercel instance does not reset them.
  */
-
-type Entry = { count: number; resetAt: number };
-
-const buckets = new Map<string, Entry>();
 
 export type RateLimitResult = {
   ok: boolean;
@@ -13,41 +9,93 @@ export type RateLimitResult = {
   retryAfterSec: number;
 };
 
-export function rateLimit(
-  key: string,
-  limit: number,
-  windowMs: number,
-): RateLimitResult {
-  const now = Date.now();
-  const entry = buckets.get(key);
+export type RateBucket = {
+  count: number;
+  resetAt: number;
+};
 
-  if (!entry || entry.resetAt <= now) {
-    buckets.set(key, { count: 1, resetAt: now + windowMs });
-    return { ok: true, remaining: limit - 1, retryAfterSec: 0 };
-  }
+export type RateLimitStore = {
+  take(key: string, windowMs: number, now: number): Promise<RateBucket>;
+};
 
-  if (entry.count >= limit) {
-    return {
-      ok: false,
-      remaining: 0,
-      retryAfterSec: Math.ceil((entry.resetAt - now) / 1000),
-    };
-  }
+type BucketRow = {
+  count: number;
+  resetAt: Date;
+};
 
-  entry.count += 1;
+const memoryBuckets = new Map<string, RateBucket>();
+
+/** In-memory store for tests. Production uses Postgres. */
+export function memoryRateLimitStore(): RateLimitStore {
   return {
-    ok: true,
-    remaining: limit - entry.count,
-    retryAfterSec: 0,
+    async take(key, windowMs, now) {
+      const existing = memoryBuckets.get(key);
+      if (!existing || existing.resetAt <= now) {
+        const created = { count: 1, resetAt: now + windowMs };
+        memoryBuckets.set(key, created);
+        return created;
+      }
+      existing.count += 1;
+      return { count: existing.count, resetAt: existing.resetAt };
+    },
   };
 }
 
-// Occasional cleanup to avoid unbounded growth
-if (typeof setInterval !== "undefined") {
-  setInterval(() => {
-    const now = Date.now();
-    for (const [k, v] of buckets) {
-      if (v.resetAt <= now) buckets.delete(k);
-    }
-  }, 60_000).unref?.();
+export function resetMemoryRateLimitStore(): void {
+  memoryBuckets.clear();
+}
+
+let postgresStore: RateLimitStore | null = null;
+
+function getPostgresStore(): RateLimitStore {
+  if (postgresStore) return postgresStore;
+  postgresStore = {
+    async take(key, windowMs, now) {
+      const { prisma } = await import("@/lib/prisma");
+      const resetAt = new Date(now + windowMs);
+      const rows = await prisma.$queryRaw<BucketRow[]>`
+        INSERT INTO "rate_limit_buckets" ("key", "count", "resetAt", "updatedAt")
+        VALUES (${key}, 1, ${resetAt}, NOW())
+        ON CONFLICT ("key") DO UPDATE
+        SET
+          "count" = CASE
+            WHEN "rate_limit_buckets"."resetAt" <= NOW() THEN 1
+            ELSE "rate_limit_buckets"."count" + 1
+          END,
+          "resetAt" = CASE
+            WHEN "rate_limit_buckets"."resetAt" <= NOW() THEN EXCLUDED."resetAt"
+            ELSE "rate_limit_buckets"."resetAt"
+          END,
+          "updatedAt" = NOW()
+        RETURNING "count", "resetAt"
+      `;
+      const row = rows[0];
+      if (!row) {
+        throw new Error("Rate limit write did not return a row");
+      }
+      return { count: row.count, resetAt: row.resetAt.getTime() };
+    },
+  };
+  return postgresStore;
+}
+
+export async function rateLimit(
+  key: string,
+  limit: number,
+  windowMs: number,
+  store: RateLimitStore = getPostgresStore(),
+): Promise<RateLimitResult> {
+  const bucket = await store.take(key, windowMs, Date.now());
+  if (bucket.count > limit) {
+    return {
+      ok: false,
+      remaining: 0,
+      retryAfterSec: Math.max(1, Math.ceil((bucket.resetAt - Date.now()) / 1000)),
+    };
+  }
+  return {
+    ok: true,
+    remaining: Math.max(0, limit - bucket.count),
+    retryAfterSec: 0,
+  };
 }

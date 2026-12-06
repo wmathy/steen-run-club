@@ -1,11 +1,14 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { verifyOAuthState } from "@/lib/oauth-state";
 import {
+  debriefImportedRuns,
   exchangeStravaCode,
   isStravaConfigured,
   storeStravaTokens,
   syncStravaRunsForUser,
 } from "@/lib/strava";
+
+export const maxDuration = 60;
 
 function appBase(): string {
   return process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
@@ -47,11 +50,25 @@ export async function GET(req: Request) {
     await storeStravaTokens(verified.userId, tokens, scope);
 
     // Initial pull of recent activities (non-fatal if it fails)
+    let createdRuns: Awaited<ReturnType<typeof syncStravaRunsForUser>>["createdRuns"] = [];
     try {
-      await syncStravaRunsForUser(verified.userId, { fullDays: 30 });
+      const synced = await syncStravaRunsForUser(verified.userId, {
+        fullDays: 30,
+        skipCoachDebrief: true,
+      });
+      createdRuns = synced.createdRuns;
     } catch (syncErr) {
       console.error("Initial Strava sync failed:", syncErr);
     }
+
+    const userId = verified.userId;
+    after(async () => {
+      try {
+        await debriefImportedRuns(userId, createdRuns);
+      } catch (err) {
+        console.error("Strava coach debrief failed:", err);
+      }
+    });
 
     return NextResponse.redirect(`${base}/settings?strava=connected`);
   } catch (err) {

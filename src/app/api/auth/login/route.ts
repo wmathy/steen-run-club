@@ -5,7 +5,7 @@ import { rateLimit } from "@/lib/rate-limit";
 
 export async function POST(req: Request) {
   const ip = getClientIp(req);
-  const limited = rateLimit(`login:${ip}`, 20, 15 * 60_000);
+  const limited = await rateLimit(`login:${ip}`, 20, 15 * 60_000);
   if (!limited.ok) {
     return NextResponse.json(
       { error: "Too many login attempts. Try again later." },
@@ -32,7 +32,7 @@ export async function POST(req: Request) {
 
   // Also rate-limit per email
   const emailKey = email.trim().toLowerCase().slice(0, 254);
-  const emailLimited = rateLimit(`login-email:${emailKey}`, 10, 15 * 60_000);
+  const emailLimited = await rateLimit(`login-email:${emailKey}`, 10, 15 * 60_000);
   if (!emailLimited.ok) {
     return NextResponse.json(
       { error: "Too many login attempts. Try again later." },

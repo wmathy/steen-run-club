@@ -62,7 +62,7 @@ export async function PATCH(
       return NextResponse.json({ error: "Workout not found" }, { status: 404 });
     }
 
-    const limited = rateLimit(`plan-complete:${userId}`, 30, 60 * 60_000);
+    const limited = await rateLimit(`plan-complete:${userId}`, 30, 60 * 60_000);
     if (!limited.ok) {
       return NextResponse.json(
         { error: "Too many plan updates. Try again later." },
