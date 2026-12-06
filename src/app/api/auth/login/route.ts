@@ -4,18 +4,6 @@ import { getClientIp, parseJsonBody } from "@/lib/http";
 import { rateLimit } from "@/lib/rate-limit";
 
 export async function POST(req: Request) {
-  const ip = getClientIp(req);
-  const limited = await rateLimit(`login:${ip}`, 20, 15 * 60_000);
-  if (!limited.ok) {
-    return NextResponse.json(
-      { error: "Too many login attempts. Try again later." },
-      {
-        status: 429,
-        headers: { "Retry-After": String(limited.retryAfterSec) },
-      },
-    );
-  }
-
   const parsed = await parseJsonBody<{
     email?: string;
     password?: string;
@@ -27,6 +15,18 @@ export async function POST(req: Request) {
     return NextResponse.json(
       { error: "Email and password are required" },
       { status: 400 },
+    );
+  }
+
+  const ip = getClientIp(req);
+  const limited = await rateLimit(`login:${ip}`, 20, 15 * 60_000);
+  if (!limited.ok) {
+    return NextResponse.json(
+      { error: "Too many login attempts. Try again later." },
+      {
+        status: 429,
+        headers: { "Retry-After": String(limited.retryAfterSec) },
+      },
     );
   }
 
