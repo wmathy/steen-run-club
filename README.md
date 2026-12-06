@@ -100,28 +100,27 @@ npm run dev
 
 ### First production deploy of migrations
 
-The database that is already live was created with `prisma db push`, so it has the tables but no Prisma migration history. Do this **once**, against production, **before** merging the migration pull request (the build runs `prisma migrate deploy` and will try to create tables that already exist if this step is skipped).
+Production already has the full schema, including `User.sessionVersion` and `rate_limit_buckets`, because an earlier deploy used `prisma db push`. There is one baseline migration that matches that schema. Do this **once**, before merging the migration pull request. The build runs `prisma migrate deploy` and will try to create tables that already exist if this step is skipped. That failure does not delete data.
 
-From a machine that has the production `DATABASE_URL` and this repo (do not commit that URL):
-
-```bash
-# 1. Confirm you are pointed at production, then mark the existing schema as already applied.
-#    This does not change tables. It only writes a row in _prisma_migrations.
-npx prisma migrate resolve --applied 20251206120000_baseline
-
-# 2. Apply the additive migration (sessionVersion + rate_limit_buckets).
-#    It adds a column with a default and creates a new table. It does not drop data.
-npx prisma migrate deploy
-```
-
-After that, deploys can run `prisma migrate deploy` themselves. If step 1 was skipped, the build fails when it tries to create tables that already exist. That failure does not delete data.
-
-If production was already updated by an older `db push` that added `sessionVersion` and `rate_limit_buckets`, mark the second migration applied as well instead of running it:
+From a checkout of this branch, with the production `DATABASE_URL` in the environment (do not commit that URL):
 
 ```bash
+# 1. Read-only. Prints SQL that would change the live database to match prisma/schema.prisma.
+#    Empty output means no drift. Do not pipe this into prisma db execute.
+npx prisma migrate diff \
+  --from-config-datasource \
+  --to-schema prisma/schema.prisma \
+  --script
+
+# 2. Only if step 1 printed nothing: record the baseline as already applied.
+#    This writes one row in _prisma_migrations. It does not change tables.
 npx prisma migrate resolve --applied 20251206120000_baseline
-npx prisma migrate resolve --applied 20251206120100_rate_limits_and_sessions
+
+# 3. Read-only confirmation. Expect "Database schema is up to date".
+npx prisma migrate status
 ```
+
+Do not run `prisma migrate deploy` as the baseline step. After step 2, the next deploy's `migrate deploy` sees the baseline as applied and does nothing. If the diff in step 1 prints any SQL, stop. Do not mark the baseline applied until that drift is understood.
 
 ## Deploy to Vercel (friends can test)
 
