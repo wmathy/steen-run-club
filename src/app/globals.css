@@ -151,15 +151,16 @@ a,
   }
 }
 
-/* Chat fills the viewport between mobile chrome */
+/* Chat fills the visible viewport between mobile chrome.
+   --vvh is the visual viewport (shrinks with the iPhone keyboard). */
 .chat-shell {
   height: calc(
-    100dvh - var(--mobile-header-h) - var(--mobile-nav-h) - var(--safe-top) -
-      var(--safe-bottom)
+    var(--vvh, 100dvh) - var(--mobile-header-h) - var(--mobile-nav-h) -
+      var(--safe-top) - var(--safe-bottom)
   );
   max-height: calc(
-    100dvh - var(--mobile-header-h) - var(--mobile-nav-h) - var(--safe-top) -
-      var(--safe-bottom)
+    var(--vvh, 100dvh) - var(--mobile-header-h) - var(--mobile-nav-h) -
+      var(--safe-top) - var(--safe-bottom)
   );
 }
 

@@ -1,7 +1,8 @@
 "use client";
 
+import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { formatDuration, formatMiles, workoutTypeLabel } from "@/lib/utils";
+import { formatDuration, formatMiles, formatRunPace, workoutTypeLabel } from "@/lib/utils";
 
 type Run = {
   id: string;
@@ -16,11 +17,25 @@ type Run = {
 
 export function RunsList({ runs }: { runs: Run[] }) {
   const router = useRouter();
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   async function remove(id: string) {
     if (!confirm("Delete this run?")) return;
-    await fetch(`/api/runs/${id}`, { method: "DELETE" });
-    router.refresh();
+    setPendingId(id);
+    setError(null);
+    try {
+      const res = await fetch(`/api/runs/${id}`, { method: "DELETE" });
+      if (!res.ok) {
+        setError("Couldn't delete that run. Try again.");
+        return;
+      }
+      router.refresh();
+    } catch {
+      setError("Couldn't delete that run. Check your connection and try again.");
+    } finally {
+      setPendingId(null);
+    }
   }
 
   if (runs.length === 0) {
@@ -34,12 +49,19 @@ export function RunsList({ runs }: { runs: Run[] }) {
   }
 
   return (
+    <div className="space-y-2">
+      {error && (
+        <p className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger" role="alert">
+          {error}
+        </p>
+      )}
     <ul className="space-y-2">
       {runs.map((run) => {
         const dateStr =
           typeof run.date === "string"
             ? run.date.slice(0, 10)
             : run.date.toISOString().slice(0, 10);
+        const pace = formatRunPace(run.distanceMiles, run.durationMin);
         return (
           <li
             key={run.id}
@@ -59,6 +81,7 @@ export function RunsList({ runs }: { runs: Run[] }) {
               </div>
               <div className="mt-1 text-sm text-muted">
                 {formatMiles(run.distanceMiles)}
+                {pace && <> · {pace}</>}
                 {run.durationMin != null && (
                   <> · {formatDuration(run.durationMin)}</>
                 )}
@@ -75,13 +98,15 @@ export function RunsList({ runs }: { runs: Run[] }) {
             <button
               type="button"
               onClick={() => remove(run.id)}
-              className="shrink-0 text-xs text-muted hover:text-danger"
+              disabled={pendingId === run.id}
+              className="min-h-11 shrink-0 rounded-lg px-3 text-sm text-muted hover:text-danger disabled:opacity-60"
             >
-              Delete
+              {pendingId === run.id ? "Deleting…" : "Delete"}
             </button>
           </li>
         );
       })}
     </ul>
+    </div>
   );
 }

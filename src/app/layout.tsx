@@ -37,6 +37,8 @@ export const viewport: Viewport = {
   maximumScale: 5,
   viewportFit: "cover",
   themeColor: "#0b0f14",
+  // Shrink the layout when the iPhone keyboard opens so Send stays visible.
+  interactiveWidget: "resizes-content",
 };
 
 export default function RootLayout({

@@ -29,6 +29,7 @@ export function ChatUI({ initialMessages }: { initialMessages: UIMessage[] }) {
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const [streamRecovered, setStreamRecovered] = useState(false);
   const [checkingSavedReply, setCheckingSavedReply] = useState(false);
+  const [longWait, setLongWait] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -259,6 +260,31 @@ export function ChatUI({ initialMessages }: { initialMessages: UIMessage[] }) {
   const busy = isCoachTurnBusy(status, checkingSavedReply);
   const creditError = isXaiCreditsOrSpendingLimitError(error);
 
+  useEffect(() => {
+    if (!busy) {
+      setLongWait(false);
+      return;
+    }
+    const id = window.setTimeout(() => setLongWait(true), 8_000);
+    return () => window.clearTimeout(id);
+  }, [busy]);
+
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const sync = () => {
+      document.documentElement.style.setProperty("--vvh", `${viewport.height}px`);
+    };
+    sync();
+    viewport.addEventListener("resize", sync);
+    viewport.addEventListener("scroll", sync);
+    return () => {
+      viewport.removeEventListener("resize", sync);
+      viewport.removeEventListener("scroll", sync);
+      document.documentElement.style.removeProperty("--vvh");
+    };
+  }, []);
+
   // Plan check-ins and new Strava runs write a coach message in the background.
   // Pick it up while this tab is already open.
   useEffect(() => {
@@ -412,6 +438,11 @@ export function ChatUI({ initialMessages }: { initialMessages: UIMessage[] }) {
           checkingSavedReply={checkingSavedReply}
           streamRecovered={streamRecovered}
           creditError={creditError}
+          progressNote={
+            longWait
+              ? "Still working. A full plan can take a minute."
+              : "Coach is working"
+          }
         />
 
         <div ref={bottomRef} className="h-1 shrink-0" />
@@ -455,6 +486,11 @@ export function ChatUI({ initialMessages }: { initialMessages: UIMessage[] }) {
             enterKeyHint="send"
             autoComplete="off"
             autoCorrect="on"
+            onFocus={() => {
+              requestAnimationFrame(() => {
+                textareaRef.current?.scrollIntoView({ block: "nearest" });
+              });
+            }}
             placeholder="Message your coach…"
             className="max-h-[140px] min-h-[48px] min-w-0 flex-1 resize-none overflow-y-auto rounded-2xl border border-card-border bg-input-bg px-3.5 py-3 text-base leading-relaxed outline-none ring-accent/40 placeholder:text-muted/70 focus:ring-2 disabled:opacity-60 sm:max-h-[240px] sm:text-sm md:rounded-xl"
           />

@@ -7,6 +7,9 @@ import {
   type LoggedRunSummary,
 } from "@/lib/post-run-coach";
 import { fetchStravaActivityReview } from "@/lib/strava-review";
+import { mapStravaRunType } from "@/lib/strava-sports";
+
+export { mapStravaRunType } from "@/lib/strava-sports";
 
 const STRAVA_AUTH = "https://www.strava.com/oauth/authorize";
 const STRAVA_TOKEN = "https://www.strava.com/oauth/token";
@@ -192,38 +195,6 @@ function metersToMiles(m: number): number {
 
 function secondsToMinutes(s: number): number {
   return Math.round((s / 60) * 10) / 10;
-}
-
-/** Map Strava activity type → our run type (null = skip non-run sports) */
-export function mapStravaRunType(activity: StravaActivitySummary): string | null {
-  const sport = (activity.sport_type || activity.type || "").toLowerCase();
-  const allowed = new Set([
-    "run",
-    "trailrun",
-    "virtualrun",
-    "walk",
-    "hike",
-  ]);
-  if (!allowed.has(sport)) return null;
-
-  // workout_type: 0 default, 1 race, 2 long run, 3 workout
-  if (activity.workout_type === 1) return "race";
-  if (activity.workout_type === 2) return "long";
-  if (activity.workout_type === 3) return "tempo";
-
-  const name = (activity.name || "").toLowerCase();
-  if (name.includes("tempo") || name.includes("threshold")) return "tempo";
-  if (
-    name.includes("interval") ||
-    name.includes("track") ||
-    name.includes("repeats")
-  )
-    return "interval";
-  if (name.includes("long")) return "long";
-  if (name.includes("recovery") || name.includes("easy")) return "easy";
-  if (name.includes("race")) return "race";
-  if (sport === "walk" || sport === "hike") return "recovery";
-  return "easy";
 }
 
 function activityDateLocal(startLocal: string): Date {

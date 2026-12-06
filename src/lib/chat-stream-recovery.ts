@@ -6,8 +6,11 @@
 import { coachingTextFromMessage } from "@/lib/coach-message-display";
 
 export const CHAT_STREAM_RECOVERY_INTERVAL_MS = 4_000;
-/** Long enough for one slow plan-generation turn after Safari drops the stream. */
-export const CHAT_STREAM_RECOVERY_WINDOW_MS = 240_000;
+/**
+ * /api/chat may run for 300s. Keep looking slightly longer than that so a
+ * reply saved at the end of the turn is still picked up after Safari drops.
+ */
+export const CHAT_STREAM_RECOVERY_WINDOW_MS = 310_000;
 
 export type RecoveryMessage = {
   id?: string;
