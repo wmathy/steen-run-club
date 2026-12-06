@@ -274,6 +274,36 @@ describe("appendChatTurn / onEnd", () => {
     );
   });
 
+  it("writes a continue line when a run review tool finished with no coaching text", async () => {
+    const { messagesForAppend, COACH_CUT_OFF_TEXT } = await import(
+      "@/lib/messages"
+    );
+    const saved = messagesForAppend([
+      textMessage("u1", "user", "How did yesterday feel?"),
+      {
+        id: "a1",
+        role: "assistant",
+        parts: [
+          {
+            type: "tool-get_run_detail",
+            toolCallId: "call-detail",
+            state: "output-available",
+            input: { runId: "r1" },
+            output: { success: true, stravaDetail: "splits..." },
+          },
+        ] as UIMessage["parts"],
+      },
+    ]);
+    assert.equal(saved[1]?.role, "assistant");
+    assert.equal(
+      saved[1]?.parts[0] && "text" in saved[1].parts[0]
+        ? saved[1].parts[0].text
+        : "",
+      COACH_CUT_OFF_TEXT,
+    );
+    assert.equal(JSON.stringify(saved).includes("splits..."), false);
+  });
+
   it("keeps model text and drops the tool payload on a normal reply", async () => {
     const { messagesForAppend } = await import("@/lib/messages");
     const saved = messagesForAppend([

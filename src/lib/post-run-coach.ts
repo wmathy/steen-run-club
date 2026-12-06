@@ -193,7 +193,12 @@ Write your coach message now. If a Strava workout detail block is present, coach
         model: xai.chat("grok-4.5"),
         system,
         prompt: userPrompt,
-        tools: createCoachTools(userId, { timeZone, mode: "automatic" }),
+        tools: createCoachTools(userId, {
+          timeZone,
+          mode: "automatic",
+          includePlanRewrite: false,
+          includeScheduleEdit: true,
+        }),
         stopWhen: stepCountIs(8),
       });
 

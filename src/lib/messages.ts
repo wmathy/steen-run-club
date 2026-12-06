@@ -16,6 +16,16 @@ export const COACH_PROFILE_UPDATED_TEXT = "Your coach profile is updated.";
 
 export const COACH_CALENDAR_UPDATED_TEXT = "Those workouts are on your calendar.";
 
+export const COACH_CUT_OFF_TEXT =
+  "I pulled your training info but got cut off before I could talk it through. Ask me to continue.";
+
+const READ_TOOLS = new Set([
+  "get_recent_runs",
+  "get_run_detail",
+  "get_current_plan",
+  "get_current_datetime",
+]);
+
 const WRITE_TOOL_COACHING: Record<string, string> = {
   save_or_update_plan: COACH_PLAN_SAVED_TEXT,
   edit_plan_schedule: COACH_SCHEDULE_UPDATED_TEXT,
@@ -125,18 +135,41 @@ function toolSucceeded(tool: ToolSnapshot): boolean {
   return tool.preliminary !== true;
 }
 
+function toolCoachingLine(tool: ToolSnapshot): string | null {
+  const canned = WRITE_TOOL_COACHING[tool.name];
+  if (!canned || !toolSucceeded(tool)) return null;
+  const output = tool.output;
+  if (output && typeof output === "object" && "message" in output) {
+    const message = (output as { message?: unknown }).message;
+    if (typeof message === "string") {
+      const trimmed = message.trim();
+      if (trimmed && trimmed.length <= 600) return trimmed;
+    }
+  }
+  return canned;
+}
+
 function fallbackForSuccessfulWrites(message: UIMessage): string | null {
   const lines: string[] = [];
   const seen = new Set<string>();
   for (const part of message.parts ?? []) {
     const tool = readToolCall(part);
-    if (!tool || !WRITE_TOOL_COACHING[tool.name] || !toolSucceeded(tool)) continue;
-    const line = WRITE_TOOL_COACHING[tool.name]!;
-    if (seen.has(line)) continue;
+    if (!tool) continue;
+    const line = toolCoachingLine(tool);
+    if (!line || seen.has(line)) continue;
     seen.add(line);
     lines.push(line);
   }
   return lines.length > 0 ? lines.join("\n\n") : null;
+}
+
+function hasCompletedReadTool(message: UIMessage): boolean {
+  for (const part of message.parts ?? []) {
+    const tool = readToolCall(part);
+    if (!tool || !READ_TOOLS.has(tool.name)) continue;
+    if (tool.state === "output-available" && toolSucceeded(tool)) return true;
+  }
+  return false;
 }
 
 function assistantForPersist(
@@ -168,6 +201,8 @@ function assistantForPersist(
 /**
  * What appendChatTurn and POST /api/chat onEnd write for one turn.
  * Successful plan/run tools without a text part get a coaching sentence.
+ * A finished read (runs, plan, workout detail) with no coaching text gets a
+ * short "ask me to continue" line so a step limit is not a blank turn.
  * Errored or empty assistant turns are omitted. Tool JSON is never stored.
  */
 export function messagesForAppend(
@@ -176,10 +211,14 @@ export function messagesForAppend(
 ): UIMessage[] {
   const hadStreamError = options?.hadStreamError === true;
   const prepared: UIMessage[] = [];
+  let savedAssistant = false;
   for (const message of turnMessages) {
     if (message.role === "assistant") {
       const next = assistantForPersist(message, hadStreamError);
-      if (next) prepared.push(next);
+      if (next) {
+        prepared.push(next);
+        savedAssistant = true;
+      }
       continue;
     }
     const text = extractText(message).trim();
@@ -190,6 +229,22 @@ export function messagesForAppend(
       role: message.role === "system" ? "system" : "user",
       parts: parts.length > 0 ? parts : [{ type: "text", text: extractText(message) }],
     });
+  }
+  // Step limit (or any turn that fetched runs/plan and never wrote coaching).
+  if (!savedAssistant && !hadStreamError) {
+    const lastAssistant = [...turnMessages]
+      .reverse()
+      .find(
+        (message) =>
+          message.role === "assistant" && hasCompletedReadTool(message),
+      );
+    if (lastAssistant) {
+      prepared.push({
+        id: lastAssistant.id,
+        role: "assistant",
+        parts: [{ type: "text", text: COACH_CUT_OFF_TEXT, state: "done" }],
+      });
+    }
   }
   return prepared;
 }

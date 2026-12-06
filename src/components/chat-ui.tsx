@@ -8,6 +8,7 @@ import { AppLogo } from "@/components/app-logo";
 import { ChatRecoveryRegion } from "@/components/chat-recovery-region";
 import { fetchChatWithImmediateRetry } from "@/lib/chat-fetch";
 import {
+  mergeBackgroundCoachReply,
   pollForSavedChatReply,
   recoverChatOnVisible,
 } from "@/lib/chat-stream-recovery";
@@ -33,6 +34,7 @@ export function ChatUI({ initialMessages }: { initialMessages: UIMessage[] }) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   /** When true, the latest coach bubble stays pinned to the bottom */
   const stickToBottomRef = useRef(true);
+  const messagesRef = useRef(initialMessages);
   const recoveryTokenRef = useRef(0);
   const recoveryKeyRef = useRef<string | null>(null);
   const streamRecoveredRef = useRef(false);
@@ -251,6 +253,44 @@ export function ChatUI({ initialMessages }: { initialMessages: UIMessage[] }) {
   }, [recoverVisibleChat]);
 
   useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  const busy = isCoachTurnBusy(status, checkingSavedReply);
+  const creditError = isXaiCreditsOrSpendingLimitError(error);
+
+  // Plan check-ins and new Strava runs write a coach message in the background.
+  // Pick it up while this tab is already open.
+  useEffect(() => {
+    if (busy) return;
+    let cancelled = false;
+    const tick = async () => {
+      if (document.visibilityState !== "visible" || cancelled) return;
+      try {
+        const res = await fetch("/api/chat");
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as { messages?: UIMessage[] };
+        if (!Array.isArray(data.messages) || cancelled) return;
+        const merged = mergeBackgroundCoachReply(
+          messagesRef.current,
+          data.messages,
+        );
+        if (!merged || cancelled) return;
+        setMessages(merged);
+      } catch {
+        // The next tick will try again.
+      }
+    };
+    const id = window.setInterval(() => {
+      void tick();
+    }, 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [busy, setMessages]);
+
+  useEffect(() => {
     if (status !== "error") return;
     if (
       isXaiCreditsOrSpendingLimitError(error) ||
@@ -274,9 +314,6 @@ export function ChatUI({ initialMessages }: { initialMessages: UIMessage[] }) {
       : "smooth";
     requestAnimationFrame(() => scrollToBottom(behavior));
   }, [messages, status]);
-
-  const busy = isCoachTurnBusy(status, checkingSavedReply);
-  const creditError = isXaiCreditsOrSpendingLimitError(error);
 
   function sendUserText(text: string) {
     cancelStreamRecovery();

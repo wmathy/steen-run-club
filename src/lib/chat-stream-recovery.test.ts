@@ -4,6 +4,7 @@ import {
   CHAT_STREAM_RECOVERY_INTERVAL_MS,
   CHAT_STREAM_RECOVERY_WINDOW_MS,
   hasNewAssistantReply,
+  mergeBackgroundCoachReply,
   pollForSavedChatReply,
   type RecoveryMessage,
 } from "@/lib/chat-stream-recovery";
@@ -137,5 +138,42 @@ describe("saved chat recovery", () => {
     assert.ok(sleeps.length > 0);
     assert.ok(sleeps.every((ms) => ms <= CHAT_STREAM_RECOVERY_INTERVAL_MS));
     assert.ok(now >= CHAT_STREAM_RECOVERY_WINDOW_MS);
+  });
+});
+
+describe("background coach replies", () => {
+  it("picks up a coach message that arrived with no new user turn", () => {
+    const client = [
+      user("u1", "See you tomorrow"),
+      assistant("a1", "Easy day. I'll be here."),
+    ];
+    const server = [
+      ...client,
+      assistant("a2", "That Strava run was steady. Heart rate drifted a little."),
+    ];
+    const merged = mergeBackgroundCoachReply(client, server);
+    assert.equal(merged?.at(-1)?.id, "a2");
+  });
+
+  it("leaves the transcript alone when the phone has an unsaved send", () => {
+    const client = [
+      user("u1", "See you tomorrow"),
+      assistant("a1", "Easy day."),
+      user("u2", "How did today go?"),
+    ];
+    const server = [
+      user("u1", "See you tomorrow"),
+      assistant("a1", "Easy day."),
+      assistant("a-debrief", "Nice even splits."),
+    ];
+    assert.equal(mergeBackgroundCoachReply(client, server), null);
+  });
+
+  it("does not reload when the latest coach message is already visible", () => {
+    const messages = [
+      user("u1", "Hi"),
+      assistant("a1", "Hey."),
+    ];
+    assert.equal(mergeBackgroundCoachReply(messages, messages), null);
   });
 });

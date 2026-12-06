@@ -23,6 +23,7 @@ import {
   MAX_CHAT_TEXT_CHARS,
 } from "@/lib/validation";
 import { coachErrorMessage } from "@/lib/coach-errors";
+import { loadCoachTurnContext, selectCoachTools } from "@/lib/coach-context";
 
 // Fluid Compute allows up to 300s. A 10-week plan save can run past 60s.
 export const maxDuration = 300;
@@ -154,12 +155,28 @@ export async function POST(req: Request) {
     const timeZone = parsed.data.timeZone;
     const latestUser = messages[newUserIndex];
     const userText = latestUser ? extractUserText(latestUser) : "";
+    let turnContext = "";
+    let hasActivePlan = false;
+    try {
+      const loaded = await loadCoachTurnContext(userId, timeZone);
+      turnContext = loaded.text;
+      hasActivePlan = loaded.hasActivePlan;
+    } catch (err) {
+      console.error("Coach turn context skipped:", err);
+    }
+    const toolSelection = selectCoachTools({
+      userText,
+      hasActivePlan,
+      mode: "interactive",
+    });
     const tools = createCoachTools(userId, {
       timeZone,
       mode: "interactive",
       userText,
+      includePlanRewrite: toolSelection.planRewrite,
+      includeScheduleEdit: toolSelection.scheduleEdit,
     });
-    const system = buildCoachSystemPrompt(profile, { timeZone });
+    const system = buildCoachSystemPrompt(profile, { timeZone, turnContext });
 
     const result = streamText({
       model: xai.chat("grok-4.5"),
