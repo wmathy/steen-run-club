@@ -30,9 +30,28 @@ export function handleRouteError(err: unknown, fallback = "Internal error") {
   return NextResponse.json({ error: fallback }, { status: 500 });
 }
 
-/** Client IP best-effort (behind proxies). */
+function isIpToken(value: string): boolean {
+  if (!value || value.length > 64) return false;
+  return /^[0-9a-fA-F:.]+$/.test(value);
+}
+
+/**
+ * Client IP for rate limits.
+ * The first X-Forwarded-For value is caller-controlled. On Vercel, x-real-ip
+ * is the address the platform saw. If that header is missing, use the last
+ * X-Forwarded-For hop, which is the one a trusted proxy appends.
+ */
 export function getClientIp(req: Request): string {
+  const realIp = req.headers.get("x-real-ip")?.trim() ?? "";
+  if (isIpToken(realIp)) return realIp;
   const forwarded = req.headers.get("x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0]?.trim() || "unknown";
-  return req.headers.get("x-real-ip") || "unknown";
+  if (forwarded) {
+    const parts = forwarded
+      .split(",")
+      .map((part) => part.trim())
+      .filter(Boolean);
+    const last = parts[parts.length - 1] ?? "";
+    if (isIpToken(last)) return last;
+  }
+  return "unknown";
 }

@@ -15,6 +15,8 @@ model User {
   email        String   @unique
   passwordHash String
   name         String?
+  /// Bumped on password change so older login cookies stop working.
+  sessionVersion Int     @default(0)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -184,4 +186,15 @@ model StravaConnection {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([athleteId])
+}
+
+/// Shared rate-limit window. One row per key, updated in place.
+model RateLimitBucket {
+  key       String   @id
+  count     Int
+  resetAt   DateTime
+  updatedAt DateTime @updatedAt
+
+  @@index([resetAt])
+  @@map("rate_limit_buckets")
 }

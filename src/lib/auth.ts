@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "crypto";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { getSession, requireUserId } from "@/lib/session";
+import { sessionVersionMatches } from "@/lib/session-version";
 import { emailSchema, passwordSchema } from "@/lib/validation";
 import { sendPasswordResetEmail } from "@/lib/email";
 
@@ -114,6 +115,7 @@ export async function loginUser(email: string, password: string) {
   session.email = user.email;
   session.name = user.name ?? undefined;
   session.isLoggedIn = true;
+  session.sessionVersion = user.sessionVersion;
   await session.save();
 
   return user;
@@ -154,10 +156,23 @@ export async function getCurrentUser() {
           lastSyncedAt: true,
         },
       },
+      sessionVersion: true,
     },
   });
 
-  return user;
+  if (
+    !user ||
+    !sessionVersionMatches(session.sessionVersion, user.sessionVersion)
+  ) {
+    const result = session.destroy() as void | Promise<void>;
+    if (result && typeof (result as Promise<void>).then === "function") {
+      await result;
+    }
+    return null;
+  }
+
+  const { sessionVersion: _sessionVersion, ...publicUser } = user;
+  return publicUser;
 }
 
 function hashResetToken(token: string): string {
@@ -200,10 +215,14 @@ export async function changePassword(params: {
   }
 
   const passwordHash = await hashPassword(newResult.data);
-  await prisma.user.update({
+  const updated = await prisma.user.update({
     where: { id: userId },
-    data: { passwordHash },
+    data: { passwordHash, sessionVersion: { increment: 1 } },
+    select: { sessionVersion: true },
   });
+  const session = await getSession();
+  session.sessionVersion = updated.sessionVersion;
+  await session.save();
 
   // Invalidate outstanding reset tokens
   await prisma.passwordResetToken.updateMany({
@@ -297,7 +316,7 @@ export async function resetPasswordWithToken(params: {
   await prisma.$transaction([
     prisma.user.update({
       where: { id: row.userId },
-      data: { passwordHash },
+      data: { passwordHash, sessionVersion: { increment: 1 } },
     }),
     prisma.passwordResetToken.update({
       where: { id: row.id },

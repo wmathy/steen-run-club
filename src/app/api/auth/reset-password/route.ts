@@ -6,7 +6,7 @@ import { rateLimit } from "@/lib/rate-limit";
 export async function POST(req: Request) {
   try {
     const ip = getClientIp(req);
-    const limited = rateLimit(`reset-pw:${ip}`, 10, 15 * 60_000);
+    const limited = await rateLimit(`reset-pw:${ip}`, 10, 15 * 60_000);
     if (!limited.ok) {
       return NextResponse.json(
         { error: "Too many attempts. Try again later." },

@@ -37,10 +37,8 @@ If you didn't ask for this, you can ignore this email — your password won't ch
   `;
 
   if (!isEmailConfigured()) {
-    // Fallback so local/test still works without an email provider
     console.warn(
-      "[email] RESEND_API_KEY / EMAIL_FROM not set. Password reset link (dev):\n",
-      resetUrl,
+      "[email] RESEND_API_KEY / EMAIL_FROM not set. Password reset email was not sent.",
     );
     return { sent: false };
   }
@@ -61,16 +59,15 @@ If you didn't ask for this, you can ignore this email — your password won't ch
       }),
     });
     if (!res.ok) {
-      const body = await res.text();
-      console.error("[email] Resend failed:", res.status, body.slice(0, 400));
-      // Still log link so ops can help a friend in a pinch
-      console.warn("[email] Fallback reset link:\n", resetUrl);
+      console.error("[email] Resend failed:", res.status);
       return { sent: false };
     }
     return { sent: true };
   } catch (err) {
-    console.error("[email] send error:", err);
-    console.warn("[email] Fallback reset link:\n", resetUrl);
+    console.error(
+      "[email] send error:",
+      err instanceof Error ? err.message : "unknown",
+    );
     return { sent: false };
   }
 }

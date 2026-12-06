@@ -1,11 +1,14 @@
 import { getIronSession, SessionOptions } from "iron-session";
 import { cookies } from "next/headers";
+import { sessionVersionMatches } from "@/lib/session-version";
 
 export type SessionData = {
   userId?: string;
   email?: string;
   name?: string;
   isLoggedIn: boolean;
+  /** Matches User.sessionVersion. Older cookies fail after a password change. */
+  sessionVersion?: number;
   /** One-time OAuth state nonce for Google Calendar connect */
   oauthState?: string;
   oauthStateExp?: number;
@@ -46,9 +49,30 @@ export async function getSession() {
   return getIronSession<SessionData>(cookieStore, getSessionOptions());
 }
 
+async function destroySession(
+  session: Awaited<ReturnType<typeof getSession>>,
+): Promise<void> {
+  const result = session.destroy() as void | Promise<void>;
+  if (result && typeof (result as Promise<void>).then === "function") {
+    await result;
+  }
+}
+
 export async function requireUserId(): Promise<string> {
   const session = await getSession();
   if (!session.isLoggedIn || !session.userId) {
+    throw new AuthError("Unauthorized");
+  }
+  const { prisma } = await import("@/lib/prisma");
+  const user = await prisma.user.findUnique({
+    where: { id: session.userId },
+    select: { sessionVersion: true },
+  });
+  if (
+    !user ||
+    !sessionVersionMatches(session.sessionVersion, user.sessionVersion)
+  ) {
+    await destroySession(session);
     throw new AuthError("Unauthorized");
   }
   return session.userId;

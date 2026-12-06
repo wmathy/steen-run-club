@@ -1,9 +1,11 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import {
+  disconnectStravaAthlete,
   getStravaWebhookVerifyToken,
   importStravaActivityById,
   isStravaConfigured,
 } from "@/lib/strava";
+import { isAthleteDeauthorization } from "@/lib/strava-webhook";
 
 /**
  * Strava webhook subscription callback.
@@ -40,7 +42,10 @@ type WebhookEvent = {
   owner_id?: number;
   subscription_id?: number;
   event_time?: number;
+  updates?: { authorized?: string };
 };
+
+export const maxDuration = 60;
 
 export async function POST(req: Request) {
   if (!isStravaConfigured()) {
@@ -56,12 +61,15 @@ export async function POST(req: Request) {
     return new NextResponse(null, { status: 200 });
   }
 
-  // Handle deauthorization events
-  if (
-    body.object_type === "athlete" &&
-    body.aspect_type === "update"
-  ) {
-    // Could clear tokens if updates.authorized === false — skip for MVP
+  if (isAthleteDeauthorization(body) && typeof body.owner_id === "number") {
+    const athleteId = body.owner_id;
+    after(async () => {
+      try {
+        await disconnectStravaAthlete(athleteId);
+      } catch (err) {
+        console.error("Strava deauthorize failed:", err);
+      }
+    });
     return new NextResponse(null, { status: 200 });
   }
 
@@ -71,12 +79,16 @@ export async function POST(req: Request) {
     typeof body.owner_id === "number" &&
     typeof body.aspect_type === "string"
   ) {
-    // Fire-and-forget; do not await long Strava API calls before responding
-    void importStravaActivityById(
-      body.owner_id,
-      body.object_id,
-      body.aspect_type,
-    ).catch((err) => console.error("Strava webhook import failed:", err));
+    const ownerId = body.owner_id;
+    const activityId = body.object_id;
+    const aspectType = body.aspect_type;
+    after(async () => {
+      try {
+        await importStravaActivityById(ownerId, activityId, aspectType);
+      } catch (err) {
+        console.error("Strava webhook import failed:", err);
+      }
+    });
   }
 
   return new NextResponse(null, { status: 200 });
